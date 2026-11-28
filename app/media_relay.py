@@ -47,7 +47,7 @@ class MediaHandler(BaseHTTPRequestHandler):
         if re.fullmatch(r'bytes=\d+-\d*', byte_range):
             headers['Range'] = byte_range
         try:
-            source = self.server.opener.open(Request(url, headers=headers), timeout=15)
+            source = self.server.opener.open(Request(url, headers=headers), timeout=30)
         except HTTPError as error:
             with error:
                 self.send_error(error.code)

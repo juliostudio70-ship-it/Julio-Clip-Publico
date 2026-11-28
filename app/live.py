@@ -85,7 +85,7 @@ def kick_media(url):
 
 
 def capture_input(media, kick=False):
-    args = ['-rw_timeout', '15000000']
+    args = ['-rw_timeout', '30000000']
     if urlparse(media).scheme == 'https':
         args += ['-tls_verify', '1']
         if kick:
@@ -295,9 +295,12 @@ class LiveController:
                 self.state['processed'] += 1
                 self.monitor.stage('idle')
             except Exception as e:
-                self.state['status'] = str(e) if isinstance(e, ValueError) else 'Falló el análisis. El bloque se conserva para reintentar.'
-                self.stop_event.set()
-                self.capture_stop.set()
+                reason = str(e) if isinstance(e, ValueError) else 'Falló el análisis del bloque.'
+                self.state['status'] = reason + ' Continuando con el siguiente bloque…'
+                try:
+                    path.with_suffix('.hecho').write_text('error: ' + reason + '\n', encoding='utf-8')
+                except OSError:
+                    pass
 
     def _terminate(self, graceful=False):
         if self.process and self.process.poll() is None:

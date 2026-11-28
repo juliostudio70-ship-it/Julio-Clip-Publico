@@ -254,37 +254,45 @@ def face_commands(folder, source, ranges, size, ffmpeg, run, cancel=None, progre
         frame_bytes = sample_h*sample_w*3
         frame_count = sample_path.stat().st_size//frame_bytes
         positions, previous = [], None
-        with sample_path.open('rb') as frames:
-            for i in range(frame_count):
-                if cancel is not None and cancel.is_set():
-                    raise ValueError('Operación cancelada.')
-                data = frames.read(frame_bytes)
-                frame = np.frombuffer(data, dtype=np.uint8).reshape(sample_h, sample_w, 3)
-                _, rows = detector.detect(frame)
-                boxes = [] if rows is None else [((float(x)+float(w)/2)/sample_w,
-                                                   (float(y)+float(h)/2)/sample_h, float(w*h)*float(score),
-                                                   float(w)/sample_w, float(h)/sample_h)
-                                                  for x, y, w, h, *_, score in rows]
-                tiny = cv.resize(frame, (24, 16), interpolation=cv.INTER_AREA)
-                cut = previous is not None and cv.absdiff(tiny, previous).mean() > 44
-                if voices is None and has_audio and len(boxes) >= 2:
-                    pcm = run([ffmpeg, '-nostdin', '-v', 'error', '-ss', str(start), '-i', str(source),
-                               '-t', str(end-start), '-map', '0:a:0', '-vn', '-ac', '1',
-                               '-af', f'highpass=f=150,lowpass=f=3400,aresample={VOICE_RATE}:async=1:first_pts=0',
-                               '-f', 's16le', 'pipe:1'], cancel=cancel)
-                    voices = voice_activity(pcm, frame_count, np)
-                speaker = None
-                if voices is not None:
-                    patches = [None]*len(boxes)
-                    if len(boxes) >= 2:
-                        gray = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
-                        patches = [mouth_patch(gray, row, cv, np) for row in rows]
-                    speaker = speakers.update(i, boxes, patches, float(voices[i]), np, cut)
-                positions.append((*path.update(boxes, cut, speaker), cut))
-                previous = tiny
-                if progress:
-                    progress.report(min(1, (offset+i/SAMPLE_RATE)/duration))
-        sample_path.unlink()
+        try:
+            with sample_path.open('rb') as frames:
+                for i in range(frame_count):
+                    if cancel is not None and cancel.is_set():
+                        raise ValueError('Operación cancelada.')
+                    data = frames.read(frame_bytes)
+                    frame = np.frombuffer(data, dtype=np.uint8).reshape(sample_h, sample_w, 3)
+                    _, rows = detector.detect(frame)
+                    boxes = [] if rows is None else [((float(x)+float(w)/2)/sample_w,
+                                                       (float(y)+float(h)/2)/sample_h, float(w*h)*float(score),
+                                                       float(w)/sample_w, float(h)/sample_h)
+                                                      for x, y, w, h, *_, score in rows]
+                    tiny = cv.resize(frame, (24, 16), interpolation=cv.INTER_AREA)
+                    cut = previous is not None and cv.absdiff(tiny, previous).mean() > 44
+                    if voices is None and has_audio and len(boxes) >= 2:
+                        try:
+                            pcm = run([ffmpeg, '-nostdin', '-v', 'error', '-ss', str(start), '-i', str(source),
+                                       '-t', str(end-start), '-map', '0:a:0', '-vn', '-ac', '1',
+                                       '-af', f'highpass=f=150,lowpass=f=3400,aresample={VOICE_RATE}:async=1:first_pts=0',
+                                       '-f', 's16le', 'pipe:1'], cancel=cancel)
+                            voices = voice_activity(pcm, frame_count, np)
+                        except Exception:
+                            voices = []  # sin actividad de voz; continúa sin detección de orador
+                    speaker = None
+                    if voices is not None:
+                        patches = [None]*len(boxes)
+                        if len(boxes) >= 2:
+                            gray = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
+                            patches = [mouth_patch(gray, row, cv, np) for row in rows]
+                        speaker = speakers.update(i, boxes, patches, float(voices[i]), np, cut)
+                    positions.append((*path.update(boxes, cut, speaker), cut))
+                    previous = tiny
+                    if progress:
+                        progress.report(min(1, (offset+i/SAMPLE_RATE)/duration))
+        finally:
+            try:
+                sample_path.unlink()
+            except OSError:
+                pass
         if path.detected:
             first = next((position[:2] for position in positions if position[:2] != (.5, .5)), (.5, .5))
             for i in range(min(len(positions), 4)):
